@@ -24,6 +24,21 @@ function isValidSavedLocation(obj: unknown): obj is SavedLocation {
   );
 }
 
+export function hasSavedLocations(): boolean {
+  try {
+    const saved = localStorage.getItem(LOCATIONS_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(isValidSavedLocation).length > 0;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export function loadSavedLocations(): SavedLocation[] {
   try {
     const saved = localStorage.getItem(LOCATIONS_KEY);

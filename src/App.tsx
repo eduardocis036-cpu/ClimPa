@@ -52,7 +52,7 @@ export default function App() {
   });
 
   const pullToRefresh = usePullToRefresh({
-    onRefresh: refresh,
+    onRefresh: () => refresh(true),
     enabled: !showSaved && !showSearch,
   });
 

@@ -21,7 +21,9 @@ import {
   saveWeather,
   loadLastFetch,
   saveLastFetch,
+  hasSavedLocations,
 } from '@/lib/storage';
+import { DEFAULT_LOCATION } from '@/config/panamaLocations';
 
 const POLL_INTERVAL = 10 * 60 * 1000;
 
@@ -43,7 +45,7 @@ interface WeatherContextValue {
   setActiveIndex: (idx: number) => void;
   setShowSaved: (v: boolean) => void;
   setShowSearch: (v: boolean) => void;
-  refresh: () => void;
+  refresh: (isManual?: boolean) => void;
   handleUseGPS: () => Promise<void>;
   handleAddLocation: (loc: GeoLocation) => void;
   handleRemoveLocation: (id: string) => void;
@@ -104,10 +106,46 @@ export function WeatherProvider({ children }: { children: ReactNode }) {
   const requestIdRef = useRef(0);
 
   const currentLocation = locations[activeIndex] || locations[0] || null;
+  const gpsAttemptedRef = useRef(false);
 
   useEffect(() => {
     currentLocationRef.current = currentLocation;
   }, [currentLocation]);
+
+  useEffect(() => {
+    if (gpsAttemptedRef.current) return;
+    if (hasSavedLocations()) return;
+    gpsAttemptedRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const position = await getCurrentPosition();
+        if (cancelled) return;
+        const { latitude, longitude } = position.coords;
+        const loc = await reverseGeocode(latitude, longitude);
+        if (cancelled) return;
+        const newLoc = createSavedLocation(loc, { isMyLocation: true });
+        setLocations((prev) => {
+          const updated = prev.map((l) => ({ ...l, isMyLocation: false }));
+          updated[0] = newLoc;
+          return updated;
+        });
+        setActiveIndex(0);
+      } catch {
+        if (cancelled) return;
+        const fallback = createSavedLocation(DEFAULT_LOCATION, { isMyLocation: true });
+        setLocations((prev) => {
+          const updated = [...prev];
+          updated[0] = fallback;
+          return updated;
+        });
+        setActiveIndex(0);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -117,16 +155,16 @@ export function WeatherProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadWeather = useCallback(
-    async (loc: GeoLocation, isRefresh = false) => {
+    async (loc: GeoLocation, isRefresh = false, isManual = false) => {
       const reqId = ++requestIdRef.current;
 
-      if (isRefresh) {
+      if (isRefresh && isManual) {
         setRefreshing(true);
-      } else {
+      } else if (!isRefresh) {
         setLoading(true);
       }
       setError(null);
-      if (isRefresh) setRefreshError(null);
+      if (isRefresh && isManual) setRefreshError(null);
       try {
         const data = await fetchWeather(loc);
         if (reqId !== requestIdRef.current) return;
@@ -137,9 +175,9 @@ export function WeatherProvider({ children }: { children: ReactNode }) {
         saveLastFetch(lastFetchRef.current);
       } catch {
         if (reqId !== requestIdRef.current) return;
-        if (isRefresh) {
+        if (isRefresh && isManual) {
           setRefreshError('Datos no actualizados — sin conexion');
-        } else {
+        } else if (!isRefresh) {
           setError('No se pudieron cargar los datos del clima. Intenta de nuevo.');
         }
       } finally {
@@ -152,16 +190,21 @@ export function WeatherProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((isManual = false) => {
     const loc = currentLocationRef.current;
-    if (loc) loadWeather(loc, true);
+    if (loc) loadWeather(loc, true, isManual);
   }, [loadWeather]);
+
+  const currentLocKey = currentLocation
+    ? `${currentLocation.lat}:${currentLocation.lon}`
+    : null;
 
   useEffect(() => {
     if (currentLocation) {
       loadWeather(currentLocation);
     }
-  }, [currentLocation, loadWeather]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentLocKey, loadWeather]);
 
   useEffect(() => {
     saveLocations(locations);
@@ -176,7 +219,7 @@ export function WeatherProvider({ children }: { children: ReactNode }) {
     pollTimerRef.current = setInterval(() => {
       const elapsed = Date.now() - lastFetchRef.current;
       if (elapsed >= POLL_INTERVAL) {
-        refresh();
+        refresh(false);
       }
     }, POLL_INTERVAL);
     return () => {
@@ -189,14 +232,14 @@ export function WeatherProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === 'visible') {
         const elapsed = Date.now() - lastFetchRef.current;
         if (elapsed >= POLL_INTERVAL) {
-          refresh();
+          refresh(false);
         }
       }
     };
     const handleFocus = () => {
       const elapsed = Date.now() - lastFetchRef.current;
       if (elapsed >= POLL_INTERVAL) {
-        refresh();
+        refresh(false);
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
